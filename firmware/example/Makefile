@@ -1,0 +1,12 @@
+TARGET = daisy_example
+CPP_SOURCES = main.cpp
+LIBDAISY_DIR ?= ../../libDaisy
+SYSTEM_FILES_DIR = $(LIBDAISY_DIR)/core
+APP_TYPE = BOOT_SRAM
+BUILD_LABEL ?= bench
+C_DEFS += -DBUILD_LABEL=\"$(BUILD_LABEL)\"
+ifeq ($(HANG_AT_STARTUP),1)
+C_DEFS += -DHANG_AT_STARTUP
+endif
+
+include $(SYSTEM_FILES_DIR)/Makefile

@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1020" viewBox="0 0 1600 1020" role="img" aria-labelledby="title desc">
+<title id="title">Wireless loading for the TONE3000 DIY Pedal</title>
+<desc id="desc">A local Companion sends preset banks over the home network. The setup page sends firmware over the pedal access point. A XIAO ESP32-S3 and Daisy Seed3 exchange data through crossed serial pins. Two transistors control reset and the install request. Audio stays on the Daisy and carrier.</desc>
+<style>text{font-family:Arial,"Liberation Sans",sans-serif}</style>
+<rect x="0" y="0" width="1600" height="1020" rx="0" fill="#f6f8fa" stroke="none" stroke-width="2"/>
+<text x="48" y="52" font-size="19" fill="#006d63" font-weight="700" text-anchor="start" letter-spacing="2">COMMUNITY BUILD   /   TONE3000 DIY PEDAL</text>
+<text x="1552" y="52" font-size="18" fill="#3a5263" font-weight="700" text-anchor="end" letter-spacing="1">DAISY SEED3     +     ESP32-S3</text>
+<text x="46" y="119" font-size="56" fill="#102b40" font-weight="700" text-anchor="start" letter-spacing="0">Wireless presets and firmware updates</text>
+<text x="49" y="163" font-size="27" fill="#3a5263" font-weight="400" text-anchor="start" letter-spacing="0">One serial link carries both kinds of update. The instrument signal stays on the carrier and Daisy.</text>
+<text x="48" y="224" font-size="18" fill="#3a5263" font-weight="700" text-anchor="start" letter-spacing="2">COMPUTER</text>
+<text x="507" y="224" font-size="18" fill="#3a5263" font-weight="700" text-anchor="start" letter-spacing="2">WI-FI BRIDGE</text>
+<text x="1206" y="224" font-size="18" fill="#3a5263" font-weight="700" text-anchor="start" letter-spacing="2">PEDAL</text>
+<text x="1029" y="224" font-size="18" fill="#165baf" font-weight="700" text-anchor="middle" letter-spacing="0">3.3 V UART   /   115200 8N1</text>
+<rect x="48" y="248" width="315" height="222" rx="16" fill="white" stroke="#d9e2eb" stroke-width="2"/>
+<rect x="66" y="268" width="8" height="61" rx="4" fill="#165baf" stroke="none" stroke-width="2"/>
+<text x="90" y="293" font-size="30" fill="#102b40" font-weight="700" text-anchor="start" letter-spacing="0">Companion</text>
+<text x="90" y="325" font-size="23" fill="#165baf" font-weight="700" text-anchor="start" letter-spacing="0">Send to Pedal</text>
+<text x="72" y="368" font-size="22" fill="#3a5263" font-weight="400" text-anchor="start" letter-spacing="0">Four rotary positions</text>
+<text x="72" y="402" font-size="22" fill="#3a5263" font-weight="400" text-anchor="start" letter-spacing="0">One .namp bank</text>
+<text x="72" y="436" font-size="22" fill="#3a5263" font-weight="400" text-anchor="start" letter-spacing="0">No reboot</text>
+<path d="M373 358 L497 358" stroke="#165baf" stroke-width="3.5" fill="none"/>
+<path d="M497 358 l-16 -8 v16 z" fill="#165baf"/>
+<path d="M373 358 l16 -8 v16 z" fill="#165baf"/>
+<text x="435" y="339" font-size="19" fill="#165baf" font-weight="700" text-anchor="middle" letter-spacing="0">Home LAN</text>
+<text x="435" y="391" font-size="19" fill="#165baf" font-weight="400" text-anchor="middle" letter-spacing="0">Wi-Fi</text>
+<rect x="48" y="492" width="315" height="222" rx="16" fill="white" stroke="#d9e2eb" stroke-width="2"/>
+<rect x="66" y="512" width="8" height="61" rx="4" fill="#a54115" stroke="none" stroke-width="2"/>
+<text x="90" y="537" font-size="30" fill="#102b40" font-weight="700" text-anchor="start" letter-spacing="0">Setup page</text>
+<text x="90" y="569" font-size="23" fill="#a54115" font-weight="700" text-anchor="start" letter-spacing="0">Daisy-Updater</text>
+<text x="72" y="612" font-size="22" fill="#3a5263" font-weight="400" text-anchor="start" letter-spacing="0">Compatible .bin file</text>
+<text x="72" y="646" font-size="22" fill="#3a5263" font-weight="400" text-anchor="start" letter-spacing="0">Daisy restarts</text>
+<text x="72" y="680" font-size="22" fill="#3a5263" font-weight="400" text-anchor="start" letter-spacing="0">Trial boot + rollback</text>
+<path d="M373 602 L497 602" stroke="#a54115" stroke-width="3.5" fill="none"/>
+<path d="M497 602 l-16 -8 v16 z" fill="#a54115"/>
+<path d="M373 602 l16 -8 v16 z" fill="#a54115"/>
+<text x="435" y="583" font-size="19" fill="#a54115" font-weight="700" text-anchor="middle" letter-spacing="0">Pedal AP</text>
+<text x="435" y="635" font-size="19" fill="#a54115" font-weight="400" text-anchor="middle" letter-spacing="0">Wi-Fi</text>
+<rect x="507" y="248" width="346" height="466" rx="16" fill="white" stroke="#cdd9e2" stroke-width="2"/>
+<rect x="507" y="248" width="346" height="104" rx="16" fill="#102b40" stroke="none" stroke-width="2"/>
+<rect x="507" y="308" width="346" height="44" rx="0" fill="#102b40" stroke="none" stroke-width="2"/>
+<text x="529" y="291" font-size="32" fill="white" font-weight="700" text-anchor="start" letter-spacing="0">XIAO ESP32-S3</text>
+<text x="529" y="326" font-size="23" fill="white" font-weight="400" text-anchor="start" letter-spacing="0">Receives files in PSRAM</text>
+<path d="M527 423 L833 423" stroke="#e1e7ee" stroke-width="2" fill="none"/>
+<path d="M527 495 L833 495" stroke="#e1e7ee" stroke-width="2" fill="none"/>
+<path d="M527 567 L833 567" stroke="#e1e7ee" stroke-width="2" fill="none"/>
+<path d="M527 639 L833 639" stroke="#e1e7ee" stroke-width="2" fill="none"/>
+<rect x="1206" y="248" width="346" height="466" rx="16" fill="white" stroke="#cdd9e2" stroke-width="2"/>
+<rect x="1206" y="248" width="346" height="104" rx="16" fill="#006d63" stroke="none" stroke-width="2"/>
+<rect x="1206" y="308" width="346" height="44" rx="0" fill="#006d63" stroke="none" stroke-width="2"/>
+<text x="1228" y="291" font-size="32" fill="white" font-weight="700" text-anchor="start" letter-spacing="0">Daisy Seed3</text>
+<text x="1228" y="326" font-size="23" fill="white" font-weight="400" text-anchor="start" letter-spacing="0">Runs the audio engine</text>
+<path d="M1226 423 L1532 423" stroke="#e1e7ee" stroke-width="2" fill="none"/>
+<path d="M1226 495 L1532 495" stroke="#e1e7ee" stroke-width="2" fill="none"/>
+<path d="M1226 567 L1532 567" stroke="#e1e7ee" stroke-width="2" fill="none"/>
+<path d="M1226 639 L1532 639" stroke="#e1e7ee" stroke-width="2" fill="none"/>
+<text x="530" y="397" font-size="24" fill="#165baf" font-weight="700" text-anchor="start" letter-spacing="0">D6  TX</text>
+<text x="828" y="397" font-size="21" fill="#3a5263" font-weight="400" text-anchor="end" letter-spacing="0">GPIO43</text>
+<text x="1230" y="397" font-size="24" fill="#165baf" font-weight="700" text-anchor="start" letter-spacing="0">D14  RX</text>
+<text x="1528" y="397" font-size="21" fill="#3a5263" font-weight="400" text-anchor="end" letter-spacing="0">PB7  /  pin 15</text>
+<text x="1029" y="377" font-size="21" fill="#165baf" font-weight="700" text-anchor="middle" letter-spacing="0">Data   ·   100 Ω</text>
+<circle cx="854" cy="395" r="6" fill="#165baf"/>
+<path d="M854 395 L1205 395" stroke="#165baf" stroke-width="3.5" fill="none"/>
+<path d="M1205 395 l-16 -8 v16 z" fill="#165baf"/>
+<text x="530" y="469" font-size="24" fill="#165baf" font-weight="700" text-anchor="start" letter-spacing="0">D7  RX</text>
+<text x="828" y="469" font-size="21" fill="#3a5263" font-weight="400" text-anchor="end" letter-spacing="0">GPIO44</text>
+<text x="1230" y="469" font-size="24" fill="#165baf" font-weight="700" text-anchor="start" letter-spacing="0">D13  TX</text>
+<text x="1528" y="469" font-size="21" fill="#3a5263" font-weight="400" text-anchor="end" letter-spacing="0">PB6  /  pin 14</text>
+<text x="1029" y="449" font-size="21" fill="#165baf" font-weight="700" text-anchor="middle" letter-spacing="0">Replies   ·   100 Ω</text>
+<circle cx="1205" cy="467" r="6" fill="#165baf"/>
+<path d="M1205 467 L854 467" stroke="#165baf" stroke-width="3.5" fill="none"/>
+<path d="M854 467 l16 -8 v16 z" fill="#165baf"/>
+<text x="530" y="541" font-size="24" fill="#a54115" font-weight="700" text-anchor="start" letter-spacing="0">D0</text>
+<text x="828" y="541" font-size="21" fill="#3a5263" font-weight="400" text-anchor="end" letter-spacing="0">GPIO1</text>
+<text x="1230" y="541" font-size="24" fill="#a54115" font-weight="700" text-anchor="start" letter-spacing="0">NRST</text>
+<text x="1528" y="541" font-size="21" fill="#3a5263" font-weight="400" text-anchor="end" letter-spacing="0">Reset pad</text>
+<text x="1029" y="521" font-size="21" fill="#a54115" font-weight="700" text-anchor="middle" letter-spacing="0">NPN  ·  reset</text>
+<circle cx="854" cy="539" r="6" fill="#a54115"/>
+<path d="M854 539 L1205 539" stroke="#a54115" stroke-width="3.5" fill="none"/>
+<path d="M1205 539 l-16 -8 v16 z" fill="#a54115"/>
+<text x="530" y="613" font-size="24" fill="#a54115" font-weight="700" text-anchor="start" letter-spacing="0">D1</text>
+<text x="828" y="613" font-size="21" fill="#3a5263" font-weight="400" text-anchor="end" letter-spacing="0">GPIO2</text>
+<text x="1230" y="613" font-size="24" fill="#a54115" font-weight="700" text-anchor="start" letter-spacing="0">D12</text>
+<text x="1528" y="613" font-size="21" fill="#3a5263" font-weight="400" text-anchor="end" letter-spacing="0">PB9  /  pin 13</text>
+<text x="1029" y="593" font-size="21" fill="#a54115" font-weight="700" text-anchor="middle" letter-spacing="0">NPN  ·  install request</text>
+<circle cx="854" cy="611" r="6" fill="#a54115"/>
+<path d="M854 611 L1205 611" stroke="#a54115" stroke-width="3.5" fill="none"/>
+<path d="M1205 611 l-16 -8 v16 z" fill="#a54115"/>
+<text x="530" y="685" font-size="24" fill="#566879" font-weight="700" text-anchor="start" letter-spacing="0">GND</text>
+<text x="828" y="685" font-size="21" fill="#3a5263" font-weight="400" text-anchor="end" letter-spacing="0">Common ground</text>
+<text x="1230" y="685" font-size="24" fill="#566879" font-weight="700" text-anchor="start" letter-spacing="0">DGND</text>
+<text x="1528" y="685" font-size="21" fill="#3a5263" font-weight="400" text-anchor="end" letter-spacing="0">Pin 40</text>
+<text x="1029" y="665" font-size="21" fill="#566879" font-weight="700" text-anchor="middle" letter-spacing="0">Shared reference</text>
+<path d="M854 683 L1205 683" stroke="#566879" stroke-width="3" fill="none"/>
+<circle cx="854" cy="683" r="6" fill="#566879"/>
+<circle cx="1205" cy="683" r="6" fill="#566879"/>
+<rect x="48" y="743" width="1504" height="116" rx="16" fill="#e5edf2" stroke="none" stroke-width="2"/>
+<text x="70" y="785" font-size="25" fill="#102b40" font-weight="700" text-anchor="start" letter-spacing="0">Control stages</text>
+<text x="70" y="823" font-size="23" fill="#a54115" font-weight="700" text-anchor="start" letter-spacing="0">2 × 2N3904</text>
+<text x="318" y="783" font-size="23" fill="#102b40" font-weight="400" text-anchor="start" letter-spacing="0">Each GPIO drives a base through 4.7 kΩ. Each base has 10 kΩ to ground. Both emitters go to ground.</text>
+<text x="318" y="825" font-size="23" fill="#102b40" font-weight="400" text-anchor="start" letter-spacing="0">Collectors pull low. D12 needs 10 kΩ to Daisy 3V3_D (pin 38). NRST uses the Daisy’s own pull-up.</text>
+<rect x="48" y="880" width="1504" height="108" rx="16" fill="#102b40" stroke="none" stroke-width="2"/>
+<text x="70" y="921" font-size="25" fill="white" font-weight="700" text-anchor="start" letter-spacing="0">Pedal power</text>
+<text x="70" y="959" font-size="23" fill="#a9dcd7" font-weight="700" text-anchor="start" letter-spacing="0">9 V input</text>
+<text x="318" y="920" font-size="25" fill="white" font-weight="700" text-anchor="start" letter-spacing="0">Protected carrier VCC  →  MPM3610 5 V buck  →  Schottky diode  →  jumper  →  XIAO 5V</text>
+<text x="318" y="961" font-size="23" fill="#d1e5ed" font-weight="400" text-anchor="start" letter-spacing="0">The carrier powers the Daisy as usual. Remove the jumper before powering the XIAO by USB.</text>
+</svg>

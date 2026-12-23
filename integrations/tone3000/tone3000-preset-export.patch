@@ -1,0 +1,641 @@
+diff --git a/app/.gitignore b/app/.gitignore
+index 232f60a..57cfe6d 100644
+--- a/app/.gitignore
++++ b/app/.gitignore
+@@ -3,3 +3,5 @@ dist
+ public/firmware
+ .env
+ *.tsbuildinfo
++.env.local
++.env.*.local
+diff --git a/app/env.example b/app/env.example
+index 7f08581..7e7c9ca 100644
+--- a/app/env.example
++++ b/app/env.example
+@@ -10,3 +10,6 @@ VITE_PUBLISHABLE_KEY=t3k_pub_your_key_here
+ 
+ # Optional: public path of the build (default /diy-pedal/app/ in production, / in dev)
+ # VITE_BASE=/
++# Pairing information from the pedal's Daisy-Updater setup page.
++# DAISY_PEDAL_PAIRING=
++# DAISY_PEDAL_HOST=daisy-pedal.local
+diff --git a/app/pedal-upload.ts b/app/pedal-upload.ts
+new file mode 100644
+index 0000000..4870c99
+--- /dev/null
++++ b/app/pedal-upload.ts
+@@ -0,0 +1,112 @@
++import { randomUUID } from 'node:crypto';
++import type { IncomingMessage, ServerResponse } from 'node:http';
++import type { Plugin } from 'vite';
++
++const MAX_BYTES = 128 * 1024;
++const MIN_BYTES = 64 + 4 * 64;
++
++export function pedalUpload(host: string, pairingCode: string): Plugin {
++  let sending = false;
++  const pedal = new URL('http://' + host);
++  const pairedHeaders = { 'X-Daisy-Pairing': pairingCode, Connection: 'close' };
++
++  const handle = async (req: IncomingMessage, res: ServerResponse) => {
++    const respond = (status: number, message: string) => {
++      res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
++      res.end(message);
++    };
++    const localHost = req.headers.host ?? '';
++    if (!/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(localHost)
++        || req.headers.origin !== 'http://' + localHost) {
++      return respond(403, 'Open the companion app on this Mac at localhost.');
++    }
++    if (req.method !== 'POST') return respond(405, 'Use Send to Pedal in the companion app.');
++    if (!/^[0-9a-f]{32}$/.test(pairingCode)) {
++      return respond(503, 'Set the pedal pairing code in DAISY_PEDAL_PAIRING and restart the companion app.');
++    }
++    if (sending) return respond(409, 'A preset bank is already being sent.');
++    const length = Number(req.headers['content-length']);
++    if (req.headers['content-type'] !== 'application/octet-stream'
++        || !Number.isInteger(length) || length < MIN_BYTES || length > MAX_BYTES) {
++      return respond(400, 'Choose a four-slot preset bank up to 128 KiB.');
++    }
++
++    sending = true;
++    try {
++      const chunks: Buffer[] = [];
++      let size = 0;
++      for await (const chunk of req) {
++        size += chunk.length;
++        if (size > length) return respond(400, 'The upload exceeded its declared size.');
++        chunks.push(chunk);
++      }
++      const bank = Buffer.concat(chunks, size);
++      if (size !== length || bank.toString('ascii', 0, 4) !== 'NAMP'
++          || bank.readUInt32LE(4) !== 2 || bank.readUInt32LE(8) !== 4) {
++        return respond(400, 'Choose a four-slot NAMP v2 preset bank.');
++      }
++      // WebServer waits for a CRLF after the closing delimiter. Some Node
++      // versions omit it when serializing FormData.
++      const boundary = randomUUID();
++      const body = Buffer.concat([
++        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="preset"; filename="tone3000-presets.namp"\r\nContent-Type: application/octet-stream\r\n\r\n`),
++        bank,
++        Buffer.from(`\r\n--${boundary}--\r\n`),
++      ]);
++      const upload = await fetch(new URL('/presets', pedal), {
++        method: 'POST',
++        headers: {
++          ...pairedHeaders,
++          'X-Daisy-Upload': '1',
++          'Content-Type': `multipart/form-data; boundary=${boundary}`,
++        },
++        body,
++        redirect: 'error',
++        signal: AbortSignal.timeout(7000),
++      });
++      const transfer = upload.headers.get('X-Daisy-Transfer');
++      const receipt = (await upload.text()).trim();
++      if (upload.status !== 202) return respond(502, receipt);
++      if (!transfer) return respond(502, 'The pedal did not identify the upload.');
++
++      const deadline = Date.now() + 40000;
++      while (Date.now() < deadline) {
++        // Retry status reads when the network drops a reply. The upload is
++        // already accepted, so a retry here must never send the bank again.
++        try {
++          const status = await fetch(new URL('/presets/status', pedal), {
++            headers: pairedHeaders,
++            redirect: 'error',
++            signal: AbortSignal.timeout(Math.min(4000, Math.max(1, deadline - Date.now()))),
++          });
++          const report = (await status.text()).trim();
++          if (!status.ok) return respond(502, report);
++          if (status.headers.get('X-Daisy-Transfer') !== transfer) {
++            return respond(502, 'The pedal started another transfer before confirming this bank.');
++          }
++          const [state, message] = report.split('\n', 2);
++          if (state !== 'busy') return respond(state === 'installed' ? 200 : 502, message ?? report);
++        } catch (err) {
++          if (!(err instanceof Error)) throw err;
++        }
++        await new Promise((resolve) => setTimeout(resolve, 500));
++      }
++      respond(504, 'The pedal accepted the upload, but the Companion did not get the final status. Check the selected preset before sending again.');
++    } catch (err) {
++      console.warn('Pedal upload receipt unavailable from %s:', pedal.host, err);
++      respond(502, 'The Companion lost contact with the pedal before it got an upload receipt. Check the selected preset before sending again.');
++    } finally {
++      sending = false;
++    }
++  };
++
++  return {
++    name: 'daisy-pedal-upload',
++    configureServer(server) {
++      server.middlewares.use('/pedal/send', handle);
++    },
++    configurePreviewServer(server) {
++      server.middlewares.use('/pedal/send', handle);
++    },
++  };
++}
+diff --git a/app/src/App.tsx b/app/src/App.tsx
+index 7866602..53a02b0 100644
+--- a/app/src/App.tsx
++++ b/app/src/App.tsx
+@@ -11,8 +11,6 @@ import { PEDAL_WEIGHT_COUNT } from './lib/namb';
+ import { readBankDirectory } from './lib/serial';
+ import { resolvePedalBank } from './lib/sync';
+ import { loadPresets, savePresets } from './lib/store';
+-import { loadFirmwareManifest } from './lib/firmware';
+-import type { FirmwareManifest } from './lib/firmware';
+ import { Header } from './components/Header';
+ import { Splash } from './components/Splash';
+ import { Chain } from './components/Chain';
+@@ -20,7 +18,6 @@ import { BlockDetail } from './components/BlockDetail';
+ import { PresetPreview, previewKey, hasBlocks } from './components/PresetPreview';
+ import { Pedal } from './components/Pedal';
+ import { FlashDialog } from './components/FlashDialog';
+-import { FirmwareDialog } from './components/FirmwareDialog';
+ import { Spinner } from './components/Spinner';
+ 
+ // Popup side of the OAuth flow: relay the callback to the opener and close.
+@@ -74,10 +71,7 @@ export default function App() {
+   const checking = checkCount > 0;
+   const [browsing, setBrowsing] = useState(false);
+   const [syncing, setSyncing] = useState(false);
+-  const [flashOpen, setFlashOpen] = useState(false);
+-  // The prebuilt firmware this build ships (public/firmware/), if any.
+-  const [firmware, setFirmware] = useState<FirmwareManifest | null>(null);
+-  const [firmwareOpen, setFirmwareOpen] = useState(false);
++  const [bankAction, setBankAction] = useState<'export' | 'send' | null>(null);
+   const [error, setError] = useState<string | null>(null);
+   const [notice, setNotice] = useState<string | null>(null);
+   const popup = useRef<Window | null>(null);
+@@ -155,10 +149,6 @@ export default function App() {
+     t3kClient.getUser().then(setUser).catch(() => t3kClient.clearTokens());
+   }, []);
+ 
+-  useEffect(() => {
+-    loadFirmwareManifest().then(setFirmware);
+-  }, []);
+-
+   // Once in, fetch the .nam files for the presets restored from localStorage.
+   useEffect(() => {
+     if (entered) checkPending(presets);
+@@ -302,20 +292,21 @@ export default function App() {
+             presets={presets}
+             selected={selected}
+             syncing={syncing}
+-            firmwareVersion={firmware?.version ?? null}
++            checking={checking}
+             onSelect={(i) => {
+               setSelected(i);
+               setBlock('nam');
+             }}
+-            onFlash={() => setFlashOpen(true)}
++            onExport={() => setBankAction('export')}
++            onSend={() => setBankAction('send')}
+             onSync={syncFromPedal}
+-            onFirmware={() => setFirmwareOpen(true)}
+           />
+         </main>
+       )}
+ 
+-      {flashOpen && <FlashDialog presets={presets} onClose={() => setFlashOpen(false)} />}
+-      {firmwareOpen && firmware && <FirmwareDialog manifest={firmware} onClose={() => setFirmwareOpen(false)} />}
++      {bankAction && (
++        <FlashDialog presets={presets} action={bankAction} onClose={() => setBankAction(null)} />
++      )}
+     </>
+   );
+ }
+diff --git a/app/src/components/FlashDialog.tsx b/app/src/components/FlashDialog.tsx
+index 6882a93..267ee17 100644
+--- a/app/src/components/FlashDialog.tsx
++++ b/app/src/components/FlashDialog.tsx
+@@ -1,18 +1,16 @@
+-// Build bank -> DFU trigger -> WebUSB flash.
++// Build the preset bank for Wi-Fi or local export.
+ import { useEffect, useState } from 'react';
+ import { X } from 'lucide-react';
+ import type { Preset } from '../lib/flash';
+-import { buildBankImage, flashBank, isReady } from '../lib/flash';
+-import { triggerDfuOverSerial, isWebSerialSupported } from '../lib/serial';
+-import { isWebUsbSupported } from '../lib/webdfu';
++import { buildBankImage, isReady } from '../lib/flash';
+ import { t3kClient } from '../client';
+ import { Spinner } from './Spinner';
+ 
+ type Phase =
+   | { step: 'building' }
+-  | { step: 'ready'; bank: Uint8Array; triggering: boolean }
+-  | { step: 'flashing'; percent: number; phase: 'erase' | 'write' }
+-  | { step: 'done'; bytes: number }
++  | { step: 'ready'; bank: Uint8Array }
++  | { step: 'sending' }
++  | { step: 'done' }
+   | { step: 'error'; message: string; bank: Uint8Array | null };
+ 
+ async function fetchFile(modelUrl: string): Promise<ArrayBuffer> {
+@@ -21,59 +19,78 @@ async function fetchFile(modelUrl: string): Promise<ArrayBuffer> {
+   return res.arrayBuffer();
+ }
+ 
+-const isDismiss = (err: unknown) => (err as DOMException)?.name === 'NotFoundError';
+ const message = (err: unknown) => String((err as Error)?.message ?? err);
+ 
++const WIRELESS_BANK_MAX_BYTES = 128 * 1024;
++
+ interface Props {
+   presets: Preset[];
++  action: 'export' | 'send';
+   onClose: () => void;
+ }
+ 
+-export function FlashDialog({ presets, onClose }: Props) {
++export function FlashDialog({ presets, action, onClose }: Props) {
+   const [phase, setPhase] = useState<Phase>({ step: 'building' });
+ 
+   useEffect(() => {
++    const incomplete = presets.findIndex((preset) =>
++      (preset.nam || preset.nam2 || preset.ir) && !isReady(preset));
++    if (incomplete !== -1) {
++      setPhase({ step: 'error', message: `Finish or clear preset ${incomplete + 1} before continuing.`, bank: null });
++      return;
++    }
+     let canceled = false;
+-    buildBankImage(presets, fetchFile)
+-      .then((bank) => !canceled && setPhase({ step: 'ready', bank, triggering: false }))
+-      .catch((err) => !canceled && setPhase({ step: 'error', message: message(err), bank: null }));
++    const build = async () => {
++      let bank: Uint8Array | null = null;
++      try {
++        bank = await buildBankImage(presets, fetchFile, WIRELESS_BANK_MAX_BYTES);
++        if (canceled) return;
++        if (action === 'send') {
++          setPhase({ step: 'sending' });
++          await send(bank);
++          if (!canceled) setPhase({ step: 'done' });
++        } else {
++          setPhase({ step: 'ready', bank });
++        }
++      } catch (err) {
++        if (!canceled) setPhase({ step: 'error', message: message(err), bank });
++      }
++    };
++    void build();
+     return () => {
+       canceled = true;
+     };
+-  }, [presets]);
++  }, [action, presets]);
+ 
+-  const trigger = async (bank: Uint8Array) => {
+-    setPhase({ step: 'ready', bank, triggering: true });
++  const retrySend = async (bank: Uint8Array) => {
++    setPhase({ step: 'sending' });
+     try {
+-      await triggerDfuOverSerial();
+-      await new Promise((r) => setTimeout(r, 4000)); // re-enumerate as DFU
+-      setPhase({ step: 'ready', bank, triggering: false });
++      await send(bank);
++      setPhase({ step: 'done' });
+     } catch (err) {
+-      if (isDismiss(err)) setPhase({ step: 'ready', bank, triggering: false });
+-      else setPhase({ step: 'error', message: `DFU trigger failed: ${message(err)}`, bank });
++      setPhase({ step: 'error', message: message(err), bank });
+     }
+   };
+ 
+-  const flash = async (bank: Uint8Array) => {
+-    setPhase({ step: 'flashing', percent: 0, phase: 'erase' });
+-    try {
+-      await flashBank(bank, (written, total, p) =>
+-        setPhase({ step: 'flashing', percent: Math.round((written / total) * 100), phase: p }),
+-      );
+-      setPhase({ step: 'done', bytes: bank.length });
+-    } catch (err) {
+-      if (isDismiss(err)) setPhase({ step: 'ready', bank, triggering: false });
+-      else setPhase({ step: 'error', message: message(err), bank });
+-    }
++  const download = (bank: Uint8Array) => {
++    const url = URL.createObjectURL(new Blob([new Uint8Array(bank)], { type: 'application/octet-stream' }));
++    const link = document.createElement('a');
++    link.href = url;
++    link.download = 'tone3000-presets.namp';
++    document.body.append(link);
++    link.click();
++    link.remove();
++    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
++    onClose();
+   };
+ 
+-  const busy = phase.step === 'flashing';
++  const busy = phase.step === 'sending' || (action === 'send' && phase.step === 'building');
+   const filled = presets.filter(isReady).length;
+ 
+   return (
+     <div className="backdrop" onClick={busy ? undefined : onClose}>
+       <div className="dialog" onClick={(e) => e.stopPropagation()}>
+-        <span className="label">Flash to pedal</span>
++        <span className="label">{action === 'send' ? 'Send to Pedal' : 'Export preset bank'}</span>
+         {!busy && phase.step !== 'done' && (
+           <button className="btn-icon plain dialog-close" onClick={onClose} aria-label="Close">
+             <X size={14} />
+@@ -87,53 +104,27 @@ export function FlashDialog({ presets, onClose }: Props) {
+           </div>
+         )}
+ 
+-        {phase.step === 'ready' && (
+-          <>
++        {phase.step === 'ready' && action === 'export' && (
++          <div className="status">
+             <p className="muted">
+-              {filled} of {presets.length} presets, {(phase.bank.length / 1024).toFixed(1)} KB.
+-              {!isWebUsbSupported() && ' WebUSB is not supported in this browser; use Chrome or Edge.'}
++              {filled} of {presets.length} presets, {(phase.bank.length / 1024).toFixed(1)} KiB.
+             </p>
+-            <div className="step">
+-              <span className="step-num">1</span>
+-              <div className="step-body">
+-                <strong>Put the pedal in DFU mode</strong>
+-                <p>Send the trigger over USB serial. The LEDs blink twice and the pedal resets. Or hold BOOT and tap RESET on the Seed.</p>
+-                <button className="btn" disabled={!isWebSerialSupported() || phase.triggering} onClick={() => trigger(phase.bank)}>
+-                  {phase.triggering ? 'Waiting for pedal' : 'Send DFU trigger'}
+-                </button>
+-              </div>
+-            </div>
+-            <div className="step">
+-              <span className="step-num">2</span>
+-              <div className="step-body">
+-                <strong>Connect and flash</strong>
+-                <p>Pick the DFU in FS Mode device in the browser prompt.</p>
+-                <button className="btn btn-primary" disabled={!isWebUsbSupported() || phase.triggering} onClick={() => flash(phase.bank)}>
+-                  Connect and flash
+-                </button>
+-              </div>
+-            </div>
+-          </>
++            <button className="btn btn-primary" onClick={() => download(phase.bank)}>
++              Download preset bank
++            </button>
++          </div>
+         )}
+ 
+-        {phase.step === 'flashing' && (
+-          <div className="status">
+-            <span className="muted">
+-              {phase.phase === 'erase' ? 'Erasing' : 'Writing'} {phase.percent}%
+-            </span>
+-            <div className="progress">
+-              <div className="progress-bar" style={{ width: `${phase.percent}%` }} />
+-            </div>
+-            <span className="muted">Do not unplug the pedal.</span>
++        {phase.step === 'sending' && (
++          <div className="status-row" role="status">
++            <Spinner />
++            <span>Sending presets and waiting for the pedal to confirm</span>
+           </div>
+         )}
+ 
+         {phase.step === 'done' && (
+           <div className="status">
+-            <p>
+-              Flashed {(phase.bytes / 1024).toFixed(1)} KB. The pedal is rebooting and will load the preset the
+-              rotary switch points at.
+-            </p>
++            <p>Preset bank saved and active on the pedal.</p>
+             <button className="btn btn-primary" onClick={onClose}>Done</button>
+           </div>
+         )}
+@@ -142,10 +133,8 @@ export function FlashDialog({ presets, onClose }: Props) {
+           <div className="status">
+             <p className="error-text">{phase.message}</p>
+             <div className="status-row">
+-              {phase.bank && (
+-                <button className="btn" onClick={() => setPhase({ step: 'ready', bank: phase.bank!, triggering: false })}>
+-                  Try again
+-                </button>
++              {phase.bank && action === 'send' && (
++                <button className="btn" onClick={() => retrySend(phase.bank!)}>Try again</button>
+               )}
+               <button className="btn" onClick={onClose}>Close</button>
+             </div>
+@@ -155,3 +144,14 @@ export function FlashDialog({ presets, onClose }: Props) {
+     </div>
+   );
+ }
++
++async function send(bank: Uint8Array) {
++  const response = await fetch('/pedal/send', {
++    method: 'POST',
++    headers: { 'Content-Type': 'application/octet-stream' },
++    body: new Uint8Array(bank),
++  });
++  if (!response.ok) {
++    throw new Error((await response.text()).trim() || 'Could not send presets to the pedal.');
++  }
++}
+diff --git a/app/src/components/Pedal.tsx b/app/src/components/Pedal.tsx
+index 7a10339..e0172ae 100644
+--- a/app/src/components/Pedal.tsx
++++ b/app/src/components/Pedal.tsx
+@@ -1,10 +1,10 @@
+-// Pedal panel: the rotary section of the pedal (band, bezels, LEDs, knob) plus the flash and sync buttons.
++// Pedal panel: the rotary section of the pedal (band, bezels, LEDs, knob) plus the wireless, export and USB sync controls.
+ //
+ // The face is drawn flat (black, LED track left bare). The knob and one chrome bezel with its LED off / lit
+ // are sprites rendered from the enclosure model by hardware/renders/src/app_face.py; face.json carries the
+ // geometry in face millimetres, which is also the SVG unit here.
+ import { useEffect, useRef, useState } from 'react';
+-import { Cpu, Download, Zap } from 'lucide-react';
++import { Download, Wifi } from 'lucide-react';
+ import type { Preset } from '../lib/flash';
+ import { isReady } from '../lib/flash';
+ import { isWebSerialSupported } from '../lib/serial';
+@@ -137,15 +137,14 @@ interface Props {
+   presets: Preset[];
+   selected: number;
+   syncing: boolean;
+-  /** Release tag of the firmware this build can install, or null when it ships none. */
+-  firmwareVersion: string | null;
++  checking: boolean;
+   onSelect: (i: number) => void;
+-  onFlash: () => void;
++  onExport: () => void;
++  onSend: () => void;
+   onSync: () => void;
+-  onFirmware: () => void;
+ }
+ 
+-export function Pedal({ presets, selected, syncing, firmwareVersion, onSelect, onFlash, onSync, onFirmware }: Props) {
++export function Pedal({ presets, selected, syncing, checking, onSelect, onExport, onSend, onSync }: Props) {
+   const count = presets.filter(isReady).length;
+   const canSync = isWebSerialSupported();
+ 
+@@ -156,9 +155,13 @@ export function Pedal({ presets, selected, syncing, firmwareVersion, onSelect, o
+         <span className="label">{count}/{presets.length}</span>
+       </div>
+       <Face selected={selected} onSelect={onSelect} />
+-      <button className="btn btn-primary btn-block pedal-flash" disabled={count === 0 || syncing} onClick={onFlash}>
+-        <Zap size={14} />
+-        Flash to pedal
++      <button className="btn btn-primary btn-block pedal-flash" disabled={count === 0 || syncing || checking} onClick={onSend}>
++        <Wifi size={14} />
++        Send to Pedal
++      </button>
++      <button className="btn btn-block pedal-export" disabled={count === 0 || syncing || checking} onClick={onExport}>
++        <Download size={14} />
++        Export preset bank
+       </button>
+       <button
+         className="btn btn-block pedal-sync"
+@@ -167,19 +170,8 @@ export function Pedal({ presets, selected, syncing, firmwareVersion, onSelect, o
+         title={canSync ? 'Load the presets currently on the plugged-in pedal' : 'Web Serial is not supported in this browser; use Chrome or Edge.'}
+       >
+         {syncing ? <Spinner /> : <Download size={14} />}
+-        {syncing ? 'Reading pedal' : 'Sync from pedal'}
++        {syncing ? 'Reading pedal' : 'Sync from pedal (USB)'}
+       </button>
+-      {firmwareVersion && (
+-        <button
+-          className="btn btn-block pedal-firmware"
+-          disabled={syncing}
+-          onClick={onFirmware}
+-          title="Install the prebuilt firmware on a new pedal, or update it"
+-        >
+-          <Cpu size={14} />
+-          Install firmware {firmwareVersion}
+-        </button>
+-      )}
+     </aside>
+   );
+ }
+diff --git a/app/src/index.css b/app/src/index.css
+index 0032dbf..98bedd3 100644
+--- a/app/src/index.css
++++ b/app/src/index.css
+@@ -253,7 +253,7 @@ h1, h2, h3, p { margin: 0; }
+ .tile-add-1::before { right: 0; }
+ .tile-add-2::before { left: 0; }
+ .tile-add svg { position: relative; }
+-.pedal-sync, .pedal-firmware { margin-top: 8px; }
++.pedal-sync, .pedal-firmware, .pedal-export { margin-top: 8px; }
+ 
+ /* Block detail */
+ .detail {
+diff --git a/app/src/lib/flash.ts b/app/src/lib/flash.ts
+index f944a95..a6e4454 100644
+--- a/app/src/lib/flash.ts
++++ b/app/src/lib/flash.ts
+@@ -1,10 +1,8 @@
+-// Preset slots -> .namb conversion -> bank image -> DfuSe write to QSPI.
++// Build a four-position bank for wireless transfer or local export.
+ 
+ import { convertNamToNamb, PEDAL_WEIGHT_COUNT } from './namb';
+-import { buildBank, decodeWavChannel0At48k, processIr, MODEL_BANK_ADDR, MODEL_BANK_MAX_SIZE } from './bank';
++import { buildBank, decodeWavChannel0At48k, processIr } from './bank';
+ import type { BankPreset } from './bank';
+-import { DfuDevice } from './webdfu';
+-import type { FlashProgress } from './webdfu';
+ import type { Model, Tone } from '../types';
+ 
+ // A chain block: a tone with its selectable models and the active one.
+@@ -48,10 +46,21 @@ const EMPTY_PRESET_NAME = '(empty)';
+ export const isNamFile = (m: Model) => m.model_url.toLowerCase().endsWith('.nam');
+ export const isIrFile = (m: Model) => m.model_url.toLowerCase().endsWith('.wav');
+ 
++// Use the selected submodel's effective rate, including any inherited container rate.
++// Run this check both when choosing a model and when building either NAM slot.
++function convertCapture(namJson: unknown) {
++  const capture = convertNamToNamb(namJson);
++  if (capture.sampleRate !== 48000) {
++    const rate = capture.sampleRate == null ? 'missing' : String(capture.sampleRate) + ' Hz';
++    throw new Error(`NAM sample rate is ${rate}. Choose a 48 kHz A2-Lite capture.`);
++  }
++  return capture;
++}
++
+ /** Parse and convert a .nam so incompatible models are rejected before staging. */
+ export function analyzeNamFile(text: string): { namJson: unknown; numWeights: number; architecture: string } {
+   const namJson = JSON.parse(text);
+-  const { numWeights, architecture } = convertNamToNamb(namJson);
++  const { numWeights, architecture } = convertCapture(namJson);
+   return { namJson, numWeights, architecture };
+ }
+ 
+@@ -60,6 +69,7 @@ export const isPedalCompatible = (numWeights: number) => numWeights === PEDAL_WE
+ export async function buildBankImage(
+   presets: Preset[],
+   fetchFile: (modelUrl: string) => Promise<ArrayBuffer>,
++  maxBytes: number,
+ ): Promise<Uint8Array> {
+   if (!presets.some(isReady)) throw new Error('No presets assigned');
+ 
+@@ -69,8 +79,8 @@ export async function buildBankImage(
+       entries.push({ name: EMPTY_PRESET_NAME, namb: new Uint8Array(0), namb2: null, ir: null });
+       continue;
+     }
+-    const namb = convertNamToNamb(p.nam!.namJson).data;
+-    const namb2 = p.nam2 ? convertNamToNamb(p.nam2.namJson).data : null;
++    const namb = convertCapture(p.nam!.namJson).data;
++    const namb2 = p.nam2 ? convertCapture(p.nam2.namJson).data : null;
+     const ir = p.ir ? processIr(await decodeWavChannel0At48k(await fetchFile(p.ir.model.model_url)), 48000) : null;
+     entries.push({
+       name: p.nam!.model.name,
+@@ -83,20 +93,8 @@ export async function buildBankImage(
+   }
+ 
+   const bank = buildBank(entries);
+-  if (bank.length > MODEL_BANK_MAX_SIZE) {
+-    throw new Error(`Bank is ${(bank.length / 1024).toFixed(0)} KB, limit is ${MODEL_BANK_MAX_SIZE / 1024} KB`);
++  if (bank.length > maxBytes) {
++    throw new Error(`Bank is ${bank.length} bytes, limit is ${maxBytes} bytes`);
+   }
+   return bank;
+ }
+-
+-/** Caller puts the pedal in DFU mode first. */
+-export async function flashBank(bank: Uint8Array, progress?: FlashProgress): Promise<void> {
+-  const dfu = await DfuDevice.request();
+-  try {
+-    await dfu.flash(MODEL_BANK_ADDR, bank, progress);
+-    await dfu.leave();
+-  } catch (err) {
+-    await dfu.close();
+-    throw err;
+-  }
+-}
+diff --git a/app/vite.config.ts b/app/vite.config.ts
+index 9c01fd6..525bce8 100644
+--- a/app/vite.config.ts
++++ b/app/vite.config.ts
+@@ -1,15 +1,19 @@
+-import { defineConfig } from 'vite'
++import { defineConfig, loadEnv } from 'vite'
+ import react from '@vitejs/plugin-react'
++import { pedalUpload } from './pedal-upload'
+ 
+ // On tone3000.com the app is served at /diy-pedal/app (the site rewrites that
+ // path to the GitHub Pages build, see .github/workflows/app.yml). Locally it
+ // runs at the root. VITE_BASE sets the public path accordingly.
+-export default defineConfig(({ mode }) => ({
+-  base: process.env.VITE_BASE ?? (mode === 'production' ? '/diy-pedal/app/' : '/'),
+-  plugins: [react()],
+-  // The player locates its AudioWorklet and wasm via `new URL(..., import.meta.url)`.
+-  // Pre-bundling would move the module to .vite/deps and break those paths in dev.
+-  optimizeDeps: { exclude: ['neural-amp-modeler-wasm'] },
+-  server: { port: 3001 },
+-  preview: { port: 3001 },
+-}))
++export default defineConfig(({ mode }) => {
++  const { DAISY_PEDAL_HOST, DAISY_PEDAL_PAIRING } = loadEnv(mode, process.cwd(), 'DAISY_')
++  return {
++    base: process.env.VITE_BASE ?? (mode === 'production' ? '/diy-pedal/app/' : '/'),
++    plugins: [react(), pedalUpload(DAISY_PEDAL_HOST || 'daisy-pedal.local', DAISY_PEDAL_PAIRING || '')],
++    // The player locates its AudioWorklet and wasm via `new URL(..., import.meta.url)`.
++    // Pre-bundling would move the module to .vite/deps and break those paths in dev.
++    optimizeDeps: { exclude: ['neural-amp-modeler-wasm'] },
++    server: { port: 3001 },
++    preview: { port: 3001 },
++  }
++})

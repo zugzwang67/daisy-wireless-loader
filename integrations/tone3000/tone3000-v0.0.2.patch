@@ -1,0 +1,870 @@
+diff --git a/Makefile b/Makefile
+index dce89ff..7fca613 100644
+--- a/Makefile
++++ b/Makefile
+@@ -27,13 +27,38 @@ C_SOURCES = $(A2LITE_DIR)/nam_a2lite.c $(NAMB_DIR)/namb_reader.c
+ C_INCLUDES = -I. -I$(A2LITE_DIR) -I$(NAMB_DIR)
+ 
+ APP_TYPE = BOOT_QSPI
++LINKER_TEMPLATE = $(SYSTEM_FILES_DIR)/STM32H750IB_qspi.lds
++ITCM_LOAD_REGION = QSPIFLASH
++ifneq ($(DAISY_INSTALLER_DIR),)
++APP_TYPE = BOOT_SRAM
++LINKER_TEMPLATE = $(SYSTEM_FILES_DIR)/STM32H750IB_sram.lds
++ITCM_LOAD_REGION = SRAM
++C_INCLUDES += -I$(DAISY_INSTALLER_DIR)
++C_DEFS += -DDAISY_UART_INSTALLER
++ifneq ($(BUNDLED_BANK_HEADER),)
++C_DEFS += -DDAISY_BUNDLED_PRESETS
++C_INCLUDES += -I$(dir $(abspath $(BUNDLED_BANK_HEADER)))
++ifeq ($(BASS_CONTRAST),1)
++C_DEFS += -DDAISY_BASS_CONTRAST
++endif
++endif
++ifeq ($(BASS_EFFECTS),1)
++C_DEFS += -DDAISY_BASS_EFFECTS
++endif
++ifeq ($(WIRELESS_PRESETS),1)
++C_DEFS += -DDAISY_WIRELESS_PRESETS
++endif
++ifeq ($(TRIAL_BOOT_HANG),1)
++C_DEFS += -DDAISY_TRIAL_BOOT_HANG
++endif
++endif
+ CPP_STANDARD = -std=gnu++17
+ OPT = -O2
+ LDFLAGS = -u _printf_float
+ 
+-# libDaisy's QSPI linker script with the engine repo's itcm_section.lds
++# The selected libDaisy linker script with the engine repo's itcm_section.lds
+ # inserted before .text, so the engine's code runs from zero-wait ITCM
+-# (t3k_pedal.cpp copies it from QSPI at boot). Generated below, with
++# (t3k_pedal.cpp copies it at boot). Generated below, with
+ # daisyConvol's engine and the CMSIS FFT kernels added to the same section:
+ # run from QSPI through the I-cache next to NAM, they cost about twice as much.
+ LDSCRIPT = $(BUILD_DIR)/$(TARGET).lds
+@@ -84,16 +109,25 @@ CPPFLAGS += $(NAM_DEFS)
+ $(BUILD_DIR)/conv_engine.o: CPPFLAGS += -fno-fast-math
+ 
+ $(BUILD_DIR)/nam_a2lite.o $(BUILD_DIR)/t3k_pedal.o: $(A2LITE_DIR)/nam_a2lite.h
++$(BUILD_DIR)/t3k_pedal.o: $(BUNDLED_BANK_HEADER)
++ifeq ($(WIRELESS_PRESETS),1)
++$(BUILD_DIR)/t3k_pedal.o: $(DAISY_INSTALLER_DIR)/preset_slots.h
++endif
++ifeq ($(BASS_EFFECTS),1)
++$(BUILD_DIR)/t3k_pedal.o: bass_effects.h
++endif
+ 
+ ITCM_LDS = $(EMBEDDED_DIR)/bench/cortex-m7/daisy_seed/itcm_section.lds
+ ITCM_EXTRA_OBJS = conv_engine fft_backend_cmsis arm_cfft_f32 arm_cfft_radix8_f32 \
+                   arm_rfft_fast_f32 cmsis_bitreversal
+-$(BUILD_DIR)/$(TARGET).lds: $(SYSTEM_FILES_DIR)/STM32H750IB_qspi.lds $(ITCM_LDS) Makefile | $(BUILD_DIR)
+-	awk -v extra='$(ITCM_EXTRA_OBJS)' \
+-	    'FNR == NR { blk = blk $$0 "\n"; \
++$(BUILD_DIR)/$(TARGET).lds: $(LINKER_TEMPLATE) $(ITCM_LDS) Makefile | $(BUILD_DIR)
++	awk -v extra='$(ITCM_EXTRA_OBJS)' -v region='$(ITCM_LOAD_REGION)' \
++	    'FNR == NR { sub(/AT > QSPIFLASH/, "AT > " region); blk = blk $$0 "\n"; \
+ 	                 if ($$0 ~ /nam_a2lite\*\.o/) { n = split(extra, o, " "); \
+ 	                   for (i = 1; i <= n; i++) blk = blk "\t\t*" o[i] ".o(.text .text*)\n" } \
+ 	                 next } \
++	     region == "SRAM" && /^[ \t]*\.bss[ \t]+\(NOLOAD\)/ { bss = 1 } \
++	     bss && sub(/} > DTCMRAM/, "} > SRAM") { bss = 0 } \
+ 	     !done && /^[ \t]*\.text[ \t]*:/ { printf "%s", blk; done = 1 } \
+ 	     { print } \
+ 	     END { if (!done) { print "no .text section found" > "/dev/stderr"; exit 1 } }' \
+diff --git a/bass_contrast.h b/bass_contrast.h
+new file mode 100644
+index 0000000..e62504d
+--- /dev/null
++++ b/bass_contrast.h
+@@ -0,0 +1,47 @@
++#pragma once
++
++#include "eq3band.h"
++
++class BassContrast
++{
++  public:
++    static constexpr int filterPreset = 2;
++    static constexpr int tremoloPreset = 3;
++
++    void Init(float sampleRate)
++    {
++        constexpr float pi = 3.14159265358979323846f;
++        constexpr float centerHz = 650.0f;
++        constexpr float q = 0.9f;
++        constexpr float tremoloHz = 5.0f;
++        const float omega = 2.0f * pi * centerHz / sampleRate;
++        const float alpha = std::sin(omega) / (2.0f * q);
++        bandpass_.Reset();
++        bandpass_.SetCoeffs(alpha, 0.0f, -alpha, 1.0f + alpha,
++                            -2.0f * std::cos(omega), 1.0f - alpha);
++        phase_ = 0.0f;
++        phaseStep_ = tremoloHz / sampleRate;
++    }
++
++    float Process(float sample, int preset)
++    {
++        if(preset == filterPreset)
++            return 0.08f * sample + 0.92f * bandpass_.Process(sample);
++
++        if(preset == tremoloPreset)
++        {
++            const float level = 1.0f - std::fabs(2.0f * phase_ - 1.0f);
++            phase_ += phaseStep_;
++            if(phase_ >= 1.0f)
++                phase_ -= 1.0f;
++            return sample * (0.02f + 0.98f * level);
++        }
++
++        return sample;
++    }
++
++  private:
++    Biquad bandpass_;
++    float phase_ = 0.0f;
++    float phaseStep_ = 0.0f;
++};
+diff --git a/bass_effects.h b/bass_effects.h
+new file mode 100644
+index 0000000..fc78745
+--- /dev/null
++++ b/bass_effects.h
+@@ -0,0 +1,155 @@
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++
++class BassEffects
++{
++  public:
++    void Init(float sampleRate)
++    {
++        constexpr float pi = 3.14159265358979323846f;
++        crossoverCoeff_ = LowPassCoefficient(270.0f, sampleRate);
++        harmonicStep_ = 3.7f / sampleRate;
++        tremoloStep_ = 5.0f / sampleRate;
++        attackCoeff_ = 1.0f - std::exp(-1.0f / (0.004f * sampleRate));
++        releaseCoeff_ = 1.0f - std::exp(-1.0f / (0.085f * sampleRate));
++        wahMin_ = std::tan(pi * 300.0f / sampleRate);
++        wahMax_ = std::tan(pi * 2300.0f / sampleRate);
++        trackingCoeff_ = LowPassCoefficient(150.0f, sampleRate);
++        octaveToneCoeff_ = LowPassCoefficient(330.0f, sampleRate);
++        octaveTimeout_ = static_cast<uint32_t>(0.080f * sampleRate);
++        Reset();
++    }
++
++    float Process(float sample, int preset)
++    {
++        if(preset != preset_)
++        {
++            Reset();
++            preset_ = preset;
++        }
++
++        switch(preset)
++        {
++            case 0: return HarmonicTremolo(sample);
++            case 1: return EnvelopeFilter(sample);
++            case 2: return OctaveFuzz(sample);
++            case 3: return sample * (0.02f + 0.98f * Triangle(tremoloStep_));
++            default: return sample;
++        }
++    }
++
++  private:
++    static float LowPassCoefficient(float cutoff, float sampleRate)
++    {
++        constexpr float twoPi = 6.28318530717958647692f;
++        return 1.0f - std::exp(-twoPi * cutoff / sampleRate);
++    }
++
++    void Reset()
++    {
++        phase_ = 0.0f;
++        low_ = envelope_ = wahCharge1_ = wahCharge2_ = 0.0f;
++        track1_ = track2_ = octaveTone_ = 0.0f;
++        sinceCrossing_ = octaveTimeout_;
++        aboveThreshold_ = octaveHigh_ = false;
++    }
++
++    float Triangle(float step)
++    {
++        const float level = 1.0f - std::fabs(2.0f * phase_ - 1.0f);
++        phase_ += step;
++        if(phase_ >= 1.0f)
++            phase_ -= 1.0f;
++        return level;
++    }
++
++    float Follow(float sample)
++    {
++        const float level = std::fabs(sample);
++        envelope_ += (level - envelope_)
++                     * (level > envelope_ ? attackCoeff_ : releaseCoeff_);
++        return envelope_;
++    }
++
++    float HarmonicTremolo(float sample)
++    {
++        const float level = Triangle(harmonicStep_);
++        low_ += crossoverCoeff_ * (sample - low_);
++        const float high = sample - low_;
++        return low_ * (0.55f + 0.45f * level)
++               + high * (1.0f - 0.90f * level);
++    }
++
++    float EnvelopeFilter(float sample)
++    {
++        // A topology-preserving state-variable band-pass can sweep its cutoff
++        // at audio rate without recalculating trigonometric functions.
++        constexpr float damping = 0.65f;
++        const float level = Follow(sample);
++        const float sweep = level / (level + 0.065f);
++        const float g = wahMin_ + (wahMax_ - wahMin_) * sweep;
++        const float band = (wahCharge1_ + g * (sample - wahCharge2_))
++                           / (1.0f + g * (g + damping));
++        const float low = wahCharge2_ + g * band;
++        wahCharge1_ = 2.0f * band - wahCharge1_;
++        wahCharge2_ = 2.0f * low - wahCharge2_;
++        return 0.48f * sample + 0.82f * band;
++    }
++
++    float OctaveFuzz(float sample)
++    {
++        // Filter harmonics before dividing the fundamental's crossings by two.
++        track1_ += trackingCoeff_ * (sample - track1_);
++        track2_ += trackingCoeff_ * (track1_ - track2_);
++        const float level = Follow(track2_);
++        const float threshold = std::max(0.002f, 0.24f * level);
++
++        if(sinceCrossing_ < octaveTimeout_)
++            ++sinceCrossing_;
++
++        if(!aboveThreshold_ && track2_ > threshold)
++        {
++            aboveThreshold_ = true;
++            octaveHigh_ = !octaveHigh_;
++            sinceCrossing_ = 0;
++        }
++        else if(track2_ < -threshold)
++        {
++            aboveThreshold_ = false;
++        }
++
++        const float amplitude = sinceCrossing_ < octaveTimeout_
++                                    ? 0.28f * level / (level + 0.065f)
++                                    : 0.0f;
++        const float square = octaveHigh_ ? amplitude : -amplitude;
++        octaveTone_ += octaveToneCoeff_ * (square - octaveTone_);
++        return 0.68f * sample + octaveTone_;
++    }
++
++    int preset_ = -1;
++    float phase_ = 0.0f;
++    float low_ = 0.0f;
++    float envelope_ = 0.0f;
++    float wahCharge1_ = 0.0f;
++    float wahCharge2_ = 0.0f;
++    float track1_ = 0.0f;
++    float track2_ = 0.0f;
++    float octaveTone_ = 0.0f;
++    uint32_t sinceCrossing_ = 0;
++    bool aboveThreshold_ = false;
++    bool octaveHigh_ = false;
++
++    float crossoverCoeff_ = 0.0f;
++    float harmonicStep_ = 0.0f;
++    float tremoloStep_ = 0.0f;
++    float attackCoeff_ = 0.0f;
++    float releaseCoeff_ = 0.0f;
++    float wahMin_ = 0.0f;
++    float wahMax_ = 0.0f;
++    float trackingCoeff_ = 0.0f;
++    float octaveToneCoeff_ = 0.0f;
++    uint32_t octaveTimeout_ = 0;
++};
+diff --git a/t3k_pedal.cpp b/t3k_pedal.cpp
+index 5c6633f..0941362 100644
+--- a/t3k_pedal.cpp
++++ b/t3k_pedal.cpp
+@@ -46,6 +46,23 @@
+ #include <cmath>
+ #include <cstring>
+ 
++#ifdef DAISY_UART_INSTALLER
++#include "bench_uart.h"
++#include "update_slots.h"
++#ifdef DAISY_WIRELESS_PRESETS
++#include "preset_slots.h"
++#endif
++#include "stm32h7xx_hal.h"
++#endif
++#ifdef DAISY_BUNDLED_PRESETS
++#include "bundled_presets.h"
++#endif
++#ifdef DAISY_BASS_CONTRAST
++#include "bass_contrast.h"
++#elif defined(DAISY_BASS_EFFECTS)
++#include "bass_effects.h"
++#endif
++
+ extern "C"
+ {
+ #include "nam_a2lite.h"
+@@ -98,6 +115,34 @@ static constexpr uint32_t MODEL_BANK_ADDR    = 0x90600000UL;
+ static constexpr uint32_t MODEL_BANK_MAGIC   = 0x504D414E; // "NAMP"
+ static constexpr uint32_t MODEL_BANK_VERSION = 2;
+ 
++#ifdef DAISY_UART_INSTALLER
++#ifdef DAISY_BUNDLED_PRESETS
++static constexpr uint32_t kBankCapacity = sizeof(bundledPresetBank);
++#else
++static constexpr uint32_t kMappedFlash = 0x90000000;
++static constexpr uint32_t kBankCapacity = kMappedFlash
++#ifdef DAISY_WIRELESS_PRESETS
++                                          + presets::slots[0]
++#else
++                                          + update::reservation
++#endif
++                                          - MODEL_BANK_ADDR;
++#endif
++
++#ifdef DAISY_WIRELESS_PRESETS
++static const uint8_t* wirelessBank = nullptr;
++static uint32_t bankCapacity = kBankCapacity;
++#else
++static constexpr uint32_t bankCapacity = kBankCapacity;
++#endif
++
++static bool BankContains(uint32_t offset, uint32_t size, uint32_t dataStart)
++{
++    return !(offset & 3) && offset >= dataStart && offset <= bankCapacity
++           && size <= bankCapacity - offset;
++}
++#endif
++
+ // Maximum IR length supported.  At 48 kHz: 4096 samples ≈ 85 ms.  Must match
+ // DAISYCONVOL_MAX_IR in the Makefile and MAX_IR_TAPS in pack_models.py and the
+ // app; longer IRs in the bank are truncated at load.
+@@ -127,6 +172,35 @@ struct PresetEntry
+ };
+ static_assert(sizeof(PresetEntry) == 64, "PresetEntry must be 64 bytes");
+ 
++static const ModelBankHeader* GetModelBank()
++{
++#ifdef DAISY_WIRELESS_PRESETS
++    if(wirelessBank)
++        return reinterpret_cast<const ModelBankHeader*>(wirelessBank);
++#endif
++#ifdef DAISY_BUNDLED_PRESETS
++    return reinterpret_cast<const ModelBankHeader*>(bundledPresetBank);
++#elif defined(DAISY_BASS_EFFECTS)
++    // These rotary slots run effects directly, with no NAM or IR payloads.
++    static constexpr struct
++    {
++        ModelBankHeader header;
++        PresetEntry entries[4];
++    } effects = {
++        {MODEL_BANK_MAGIC, MODEL_BANK_VERSION, 4, {}},
++        {
++            {"Harmonic Tremolo", 0, 0, 0, 0, 0, 0, 0, 0},
++            {"Envelope Filter", 0, 0, 0, 0, 0, 0, 0, 0},
++            {"Octave-down Fuzz", 0, 0, 0, 0, 0, 0, 0, 0},
++            {"Triangle Tremolo", 0, 0, 0, 0, 0, 0, 0, 0},
++        }
++    };
++    return &effects.header;
++#else
++    return reinterpret_cast<const ModelBankHeader*>(MODEL_BANK_ADDR);
++#endif
++}
++
+ // ── Hardware objects ──────────────────────────────────────────────────────
+ 
+ static DaisySeed hw;
+@@ -150,6 +224,11 @@ static constexpr float kClipThreshold = 0.98f;
+ static volatile bool   clip_detected  = false;
+ 
+ static NAM_DTCM Eq3Band eq;
++#ifdef DAISY_BASS_CONTRAST
++static BassContrast bassEffect;
++#elif defined(DAISY_BASS_EFFECTS)
++static BassEffects bassEffect;
++#endif
+ 
+ // USB serial commands, one byte each. Flags are set by the receive callback
+ // and acted on in the main loop, outside the ISR context.
+@@ -537,7 +616,7 @@ static bool LoadCapture(int slot, const uint8_t* data, uint32_t size)
+ // Load a cabinet IR from the bank into the convolver (computes its partition
+ // spectra and clears the engine's delay lines). Audio must not be calling
+ // IrProcess meanwhile: LoadPreset runs with the chain bypassed.
+-static bool LoadIr(uint32_t ir_offset, uint32_t ir_num_samples)
++static bool LoadIr(const float* ir_src, uint32_t ir_num_samples)
+ {
+     uint32_t taps = ir_num_samples;
+     if(taps > kMaxIrLen)
+@@ -548,10 +627,6 @@ static bool LoadIr(uint32_t ir_offset, uint32_t ir_num_samples)
+         taps = kMaxIrLen;
+     }
+ 
+-    // IR float32 data sits directly in XIP QSPI (4-byte aligned by packer).
+-    const float* ir_src
+-        = reinterpret_cast<const float*>(MODEL_BANK_ADDR + ir_offset);
+-
+     if(!conv_ready || !conv.SetIR(ir_src, taps))
+     {
+         LOG("  IR: rejected (convolver not ready, or non-finite samples)");
+@@ -566,8 +641,7 @@ static bool LoadIr(uint32_t ir_offset, uint32_t ir_num_samples)
+ // Returns true on success; on failure the audio callback stays in bypass.
+ static bool LoadPreset(uint32_t idx)
+ {
+-    const ModelBankHeader* bank
+-        = reinterpret_cast<const ModelBankHeader*>(MODEL_BANK_ADDR);
++    const ModelBankHeader* bank = GetModelBank();
+ 
+     if(bank->magic != MODEL_BANK_MAGIC)
+     {
+@@ -583,6 +657,10 @@ static bool LoadPreset(uint32_t idx)
+             (unsigned long)MODEL_BANK_VERSION);
+         return false;
+     }
++#ifdef DAISY_UART_INSTALLER
++    if(bank->num_presets > 16)
++        return false;
++#endif
+     if(bank->num_presets == 0)
+     {
+         LOG("  preset bank is empty");
+@@ -599,7 +677,7 @@ static bool LoadPreset(uint32_t idx)
+     // Bank data in QSPI is 4-byte aligned: MODEL_BANK_ADDR is aligned, the
+     // header and entries are multiples of 4 bytes, and the packer pads blobs
+     // to 4-byte boundaries.
+-    const uint8_t* base = reinterpret_cast<const uint8_t*>(MODEL_BANK_ADDR);
++    const uint8_t* base = reinterpret_cast<const uint8_t*>(bank);
+ 
+     LOG("  preset %lu/%lu: \"%s\"",
+         (unsigned long)(idx + 1),
+@@ -615,6 +693,18 @@ static bool LoadPreset(uint32_t idx)
+         return false;
+     }
+ 
++#ifdef DAISY_UART_INSTALLER
++    // The bank must end before the installer's reserved flash sectors.
++    const uint32_t dataStart
++        = sizeof(ModelBankHeader) + bank->num_presets * sizeof(PresetEntry);
++    const uint32_t irBytes = std::min(e.ir_num_samples, kMaxIrLen) * sizeof(float);
++    if(!BankContains(e.nam_offset, e.nam_size, dataStart)
++       || (e.nam2_size != 0 && !BankContains(e.nam2_offset, e.nam2_size, dataStart))
++       || (e.nam2_size == 0 && e.ir_offset != 0 && irBytes != 0
++           && !BankContains(e.ir_offset, irBytes, dataStart)))
++        return false;
++#endif
++
+     // ── Block 1: NAM ──────────────────────────────────────────────────────
+     LOG("  NAM: %lu bytes", (unsigned long)e.nam_size);
+     if(!LoadCapture(0, base + e.nam_offset, e.nam_size))
+@@ -634,7 +724,8 @@ static bool LoadPreset(uint32_t idx)
+     }
+     else if(e.ir_offset != 0 && e.ir_num_samples > 0)
+     {
+-        if(!LoadIr(e.ir_offset, e.ir_num_samples))
++        if(!LoadIr(reinterpret_cast<const float*>(base + e.ir_offset),
++                   e.ir_num_samples))
+             return false;
+         g_ir_loaded = true;
+     }
+@@ -656,6 +747,180 @@ static bool LoadPreset(uint32_t idx)
+     return true;
+ }
+ 
++#ifdef DAISY_WIRELESS_PRESETS
++static int bankSlot = -1;
++static uint32_t bankGeneration = 0;
++static uint8_t DSY_SDRAM_BSS receivedBank[presets::maxSize];
++
++static bool FinitePresetSample(float value)
++{
++    uint32_t bits;
++    std::memcpy(&bits, &value, sizeof(bits));
++    return (bits & 0x7f800000u) != 0x7f800000u;
++}
++
++static bool ValidPresetBank(const uint8_t* bytes, uint32_t size)
++{
++    if(size < presets::minSize || size > presets::maxSize)
++        return false;
++    const auto* header = reinterpret_cast<const ModelBankHeader*>(bytes);
++    if(header->magic != MODEL_BANK_MAGIC
++       || header->version != MODEL_BANK_VERSION || header->num_presets != 4)
++        return false;
++    const auto hasPayload = [size](uint32_t offset, uint32_t len) {
++        return len && !(offset & 3) && offset >= presets::minSize
++               && offset <= size && len <= size - offset;
++    };
++    const auto validCapture = [&](uint32_t offset, uint32_t len) {
++        namb_model_t model;
++        if(!hasPayload(offset, len) || namb_parse(bytes + offset, len, &model) != NAMB_OK
++           || namb_check_a2lite(&model) != NAMB_OK
++           || model.sample_rate != 48000.0 || namb_verify_crc(bytes + offset, len) != NAMB_OK)
++            return false;
++        for(uint32_t i = 0; i < model.weight_count; ++i)
++        {
++            if(!FinitePresetSample(model.weights[i]))
++                return false;
++        }
++        return true;
++    };
++    const auto* entries = reinterpret_cast<const PresetEntry*>(header + 1);
++    bool populated = false;
++    for(unsigned i = 0; i < 4; ++i)
++    {
++        const auto& entry = entries[i];
++        if(!std::memchr(entry.name, '\0', sizeof(entry.name)))
++            return false;
++        if(entry.nam_size == 0)
++        {
++            if(entry.nam_offset || entry.nam2_offset || entry.nam2_size
++               || entry.ir_offset || entry.ir_num_samples)
++                return false;
++            continue;
++        }
++        populated = true;
++        if(!validCapture(entry.nam_offset, entry.nam_size)
++           || (entry.nam2_size && (!validCapture(entry.nam2_offset, entry.nam2_size)
++                                   || entry.ir_offset || entry.ir_num_samples))
++           || (!entry.nam2_size && entry.nam2_offset))
++            return false;
++        if(entry.ir_num_samples > kMaxIrLen
++           || (!!entry.ir_offset != !!entry.ir_num_samples))
++            return false;
++        if(entry.ir_num_samples)
++        {
++            if(!hasPayload(entry.ir_offset, entry.ir_num_samples * sizeof(float)))
++                return false;
++            const auto* taps = reinterpret_cast<const float*>(bytes + entry.ir_offset);
++            for(uint32_t tap = 0; tap < entry.ir_num_samples; ++tap)
++            {
++                if(!FinitePresetSample(taps[tap]))
++                    return false;
++            }
++        }
++    }
++    return populated;
++}
++
++static void RestorePresetBank()
++{
++    for(unsigned slot = 0; slot < 2; ++slot)
++    {
++        const auto record = presets::readRecord(hw.qspi, slot);
++        const auto* bytes = presets::contents(hw.qspi, slot);
++        if(presets::validRecord(record) && record.generation > bankGeneration
++           && update::crc32(bytes, record.size) == record.crc
++           && ValidPresetBank(bytes, record.size))
++        {
++            wirelessBank = bytes;
++            bankCapacity = record.size;
++            bankSlot = slot;
++            bankGeneration = record.generation;
++        }
++    }
++}
++
++static bool SendPresetStatus(UartHandler& uart, uint8_t status)
++{
++    return uart.BlockingTransmit(&status, 1, 20) == UartHandler::Result::OK;
++}
++
++static bool ReadPresetBank(UartHandler& uart, uint32_t& size, uint32_t& crc)
++{
++    uint8_t header[8];
++    if(!SendPresetStatus(uart, presets::ready)
++       || uart.BlockingReceive(header, sizeof(header), 600) != UartHandler::Result::OK)
++        return false;
++    size = update::readLittleEndian(header);
++    crc = update::readLittleEndian(header + 4);
++    if(size < presets::minSize || size > presets::maxSize)
++    {
++        SendPresetStatus(uart, presets::invalid);
++        return false;
++    }
++    if(!SendPresetStatus(uart, presets::accepted))
++        return false;
++    for(uint32_t offset = 0; offset < size; offset += presets::chunkSize)
++    {
++        const size_t chunk = std::min<uint32_t>(presets::chunkSize, size - offset);
++        if(uart.BlockingReceive(receivedBank + offset, chunk, 600) != UartHandler::Result::OK
++           || !SendPresetStatus(uart, presets::accepted))
++            return false;
++    }
++    if(update::crc32(receivedBank, size) != crc || !ValidPresetBank(receivedBank, size))
++    {
++        SendPresetStatus(uart, presets::invalid);
++        return false;
++    }
++    return true;
++}
++
++static void ReceivePresetBank(UartHandler& uart)
++{
++    // Keep the audio interrupt short while the foreground polls UART.
++    // A NAM or IR callback can hold the CPU for several serial bytes.
++    const bool previousLoaded = model_loaded;
++    model_loaded = false;
++    System::Delay(3);
++    uint32_t size;
++    uint32_t crc;
++    if(!ReadPresetBank(uart, size, crc))
++    {
++        model_loaded = previousLoaded;
++        return;
++    }
++
++    const auto* previousBank = wirelessBank;
++    const uint32_t previousCapacity = bankCapacity;
++    wirelessBank = receivedBank;
++    bankCapacity = size;
++    const auto* entries = reinterpret_cast<const PresetEntry*>(GetModelBank() + 1);
++    bool valid = conv_ready;
++    for(unsigned i = 0; valid && i < 4; ++i)
++    {
++        if(entries[i].nam_size)
++            valid = LoadPreset(i);
++    }
++    const unsigned destination = bankSlot == 0 ? 1 : 0;
++    const bool saved = valid && presets::save(hw.qspi, destination, bankGeneration + 1,
++                                              receivedBank, size, crc);
++    if(saved)
++    {
++        wirelessBank = presets::contents(hw.qspi, destination);
++        bankSlot = destination;
++        ++bankGeneration;
++    }
++    else
++    {
++        wirelessBank = previousBank;
++        bankCapacity = previousCapacity;
++    }
++    model_loaded = LoadPreset(static_cast<uint32_t>(current_preset));
++    SendPresetStatus(uart, saved ? presets::installed
++                                 : valid ? presets::flashError : presets::invalid);
++}
++#endif
++
+ // ── UI helpers ────────────────────────────────────────────────────────────
+ 
+ static void ToggleBypass()
+@@ -671,8 +936,7 @@ static void UpdatePresetLeds(int preset)
+ 
+ static uint32_t GetBankNumPresets()
+ {
+-    const ModelBankHeader* bank
+-        = reinterpret_cast<const ModelBankHeader*>(MODEL_BANK_ADDR);
++    const ModelBankHeader* bank = GetModelBank();
+     if(bank->magic != MODEL_BANK_MAGIC || bank->version != MODEL_BANK_VERSION)
+         return 0;
+     return bank->num_presets;
+@@ -693,8 +957,7 @@ static uint32_t GetBankNumPresets()
+ // A missing or unreadable bank reports `error=...` in place of the entries.
+ static void PrintBankDirectory()
+ {
+-    const ModelBankHeader* bank
+-        = reinterpret_cast<const ModelBankHeader*>(MODEL_BANK_ADDR);
++    const ModelBankHeader* bank = GetModelBank();
+     hw.PrintLine("T3K-BANK-BEGIN");
+     if(bank->magic != MODEL_BANK_MAGIC)
+         hw.PrintLine("error=no bank");
+@@ -870,11 +1133,17 @@ static void AudioCallback(AudioHandle::InterleavingInputBuffer  in,
+     }
+     else
+     {
++#if defined(DAISY_BASS_CONTRAST) || defined(DAISY_BASS_EFFECTS)
++        const int preset = effect_active ? current_preset : -1;
++#endif
+         for(size_t i = 0; i < num_frames; i++)
+         {
+             float x = in[i * 2];
+             if(fabsf(x) >= kClipThreshold)
+                 clip_detected = true;
++#if defined(DAISY_BASS_CONTRAST) || defined(DAISY_BASS_EFFECTS)
++            x = bassEffect.Process(x, preset);
++#endif
+             float s = x * volume;
+             if(fabsf(s) >= kClipThreshold)
+                 clip_detected = true;
+@@ -901,6 +1170,7 @@ static void AudioCallback(AudioHandle::InterleavingInputBuffer  in,
+ // uninitialized ITCM and fault before main().
+ extern "C" uint32_t _sitcmram_text, _itcmram_text_start, _itcmram_text_end;
+ 
++
+ static void CopyCodeToItcm()
+ {
+     const volatile uint32_t* src = &_sitcmram_text;
+@@ -913,8 +1183,38 @@ static void CopyCodeToItcm()
+ __attribute__((section(".preinit_array"), used)) static void (*const
+     copy_code_to_itcm_entry)() = CopyCodeToItcm;
+ 
++#ifdef DAISY_UART_INSTALLER
++static bool SwitchToHsiBeforeBoost()
++{
++    if(__HAL_RCC_GET_SYSCLK_SOURCE() != RCC_CFGR_SWS_PLL1)
++        return true;
++
++    // The resident installer boots at 400 MHz. HAL can only change the
++    // PLL1 multiplier to 480 MHz after switching the CPU off PLL1.
++    SystemCoreClockUpdate();
++    if(HAL_InitTick(TICK_INT_PRIORITY) != HAL_OK)
++        return false;
++    RCC_OscInitTypeDef oscillator{};
++    oscillator.OscillatorType = RCC_OSCILLATORTYPE_HSI;
++    oscillator.HSIState = RCC_HSI_ON;
++    oscillator.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
++    oscillator.PLL.PLLState = RCC_PLL_NONE;
++    if(HAL_RCC_OscConfig(&oscillator) != HAL_OK)
++        return false;
++    RCC_ClkInitTypeDef clock{};
++    clock.ClockType = RCC_CLOCKTYPE_SYSCLK;
++    clock.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
++    clock.SYSCLKDivider = RCC_SYSCLK_DIV1;
++    return HAL_RCC_ClockConfig(&clock, FLASH_LATENCY_4) == HAL_OK;
++}
++#endif
++
+ int main(void)
+ {
++#ifdef DAISY_UART_INSTALLER
++    if(!SwitchToHsiBeforeBoost())
++        return 1;
++#endif
+     // Boost = 480 MHz (libDaisy's default is 400 MHz). Two chained A2-Lite
+     // captures need it: they take ~83% of the block at 480 MHz.
+     hw.Init(true);
+@@ -953,6 +1253,9 @@ int main(void)
+         (unsigned long)kMaxIrLen);
+     eq.Init(hw.AudioSampleRate());
+     gate.Init(hw.AudioSampleRate());
++#if defined(DAISY_BASS_CONTRAST) || defined(DAISY_BASS_EFFECTS)
++    bassEffect.Init(hw.AudioSampleRate());
++#endif
+ 
+     AdcChannelConfig adc_cfg[6];
+     for(size_t i = 0; i < 6; i++)
+@@ -1001,7 +1304,26 @@ int main(void)
+         boot_preset = 0;
+     current_preset = boot_preset;
+ 
+-    LOG("Loading preset from bank at 0x%08lX", (unsigned long)MODEL_BANK_ADDR);
++#ifdef DAISY_WIRELESS_PRESETS
++    RestorePresetBank();
++#endif
++#ifdef DAISY_BUNDLED_PRESETS
++    // Run the same load and prewarm path for every populated slot before
++    // starting audio. Empty entries leave room for the comparison effects.
++    const auto* attachedBank = GetModelBank();
++    const auto* entries = reinterpret_cast<const PresetEntry*>(attachedBank + 1);
++    unsigned checkedPresets = 0;
++    bool presetsValid = GetBankNumPresets() == 4;
++    for(unsigned i = 0; presetsValid && i < 4; ++i)
++    {
++        if(entries[i].nam_size == 0)
++            continue;
++        presetsValid = LoadPreset(i);
++        checkedPresets += presetsValid;
++    }
++    presetsValid = presetsValid && checkedPresets > 0;
++#endif
++    LOG("Loading preset from bank at %p", static_cast<const void*>(GetModelBank()));
+     model_loaded = LoadPreset((uint32_t)current_preset);
+     LOG("Preset load: %s", model_loaded ? "OK" : "FAILED");
+     UpdatePresetLeds(current_preset);
+@@ -1044,6 +1366,60 @@ int main(void)
+     hw.StartAudio(AudioCallback);
+     LOG("Audio engine started");
+ 
++#ifdef DAISY_UART_INSTALLER
++    // Confirm only after the convolver initialized and the audio ISR ran.
++    UartHandler installerUart;
++    const bool uartReady = initBenchUart(installerUart);
++    if(uartReady)
++    {
++        const uint32_t started = System::GetNow();
++        while(cb_count < 8 && System::GetNow() - started < 250)
++            System::Delay(1);
++        if(!conv_ready || cb_count < 8)
++            sendLine(installerUart, "APP AUDIO START ERROR\n");
++#ifdef DAISY_BUNDLED_PRESETS
++        else if(!presetsValid)
++            sendLine(installerUart, "APP BUNDLED NAM ERROR\n");
++#endif
++#ifdef DAISY_TRIAL_BOOT_HANG
++        else
++        {
++            sendLine(installerUart, "APP TEST HANG TONE3000-v0.0.2\n");
++            for(;;)
++                __WFI();
++        }
++#else
++        else if(update::confirmTrialBoot(hw.qspi))
++        {
++#ifdef DAISY_BUNDLED_PRESETS
++            char report[60];
++#ifdef DAISY_BASS_CONTRAST
++            constexpr const char* label = "APP READY TONE3000 Bass FX (%u NAMs, preset %d)\n";
++#else
++            constexpr const char* label = "APP READY TONE3000 Bass (%u NAMs, preset %d)\n";
++#endif
++            snprintf(report, sizeof(report), label,
++                     checkedPresets, int(current_preset) + 1);
++            sendLine(installerUart, report);
++#elif defined(DAISY_BASS_EFFECTS)
++            sendLine(installerUart, "APP READY TONE3000 Bass Effects (4 FX)\n");
++#elif defined(DAISY_WIRELESS_PRESETS)
++            constexpr const char* reports[] = {
++                "APP READY TONE3000 Wireless Presets (no bank)\n",
++                "APP READY TONE3000 Wireless Presets (bank A)\n",
++                "APP READY TONE3000 Wireless Presets (bank B)\n",
++            };
++            sendLine(installerUart, reports[bankSlot + 1]);
++#else
++            sendLine(installerUart, "APP READY TONE3000-v0.0.2\n");
++#endif
++        }
++        else
++            sendLine(installerUart, "APP CONFIRM ERROR\n");
++#endif
++    }
++#endif
++
+     led_status.Write(true); // start active
+ 
+     float last_bass = 999.0f, last_mid = 999.0f, last_treble = 999.0f;
+@@ -1061,8 +1437,18 @@ int main(void)
+ 
+     for(;;)
+     {
++#ifdef DAISY_WIRELESS_PRESETS
++        uint8_t command;
++        if(uartReady && installerUart.BlockingReceive(&command, 1, 0) == UartHandler::Result::OK
++           && command == presets::request)
++            ReceivePresetBank(installerUart);
++#endif
+         if(dfu_requested)
+         {
++#ifdef DAISY_UART_INSTALLER
++            dfu_requested = false;
++            hw.PrintLine("Firmware updates are available on the Daisy-Updater Wi-Fi page.");
++#else
+             for(int i = 0; i < 2; i++)
+             {
+                 led_status.Write(true);
+@@ -1076,6 +1462,7 @@ int main(void)
+             }
+             System::ResetToBootloader(
+                 System::BootloaderMode::DAISY_INFINITE_TIMEOUT);
++#endif
+         }
+ 
+         if(bank_requested)

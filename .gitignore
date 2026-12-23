@@ -1,0 +1,31 @@
+# Local dependency checkouts
+/libDaisy/
+/t3k-diy-pedal/
+node_modules/
+.venv/
+__pycache__/
+.DS_Store
+
+# Device dumps, model files and local builds
+build/
+build-*/
+*.bin
+*.elf
+*.map
+*.hex
+*.log
+*.nam
+*.namp
+*.namb
+*.wav
+bundled_presets.h
+
+# Local configuration
+.env
+.env.*
+*.pem
+*.key
+
+# Optional NitroTron3 checkout and locally extracted DSP
+/experiments/nitrotron3/upstream/
+/experiments/nitrotron3/generated/

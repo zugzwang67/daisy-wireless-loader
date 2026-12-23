@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1640" height="760" viewBox="0 0 1640 760" role="img" aria-labelledby="title desc">
+  <title id="title">Daisy Wireless Loader — NAM captures and Daisy firmware over Wi-Fi</title>
+  <desc id="desc">Both transfers use the XIAO ESP32-S3 and its UART connection to the Daisy Seed3. On home Wi-Fi, the modified TONE3000 Companion sends a bank of NAM captures to the running, modified TONE3000 firmware without a reboot. On Daisy-Updater Wi-Fi, a browser uploads a compatible binary. The ESP32 requests installation and resets the Daisy. The resident installer tries the new application and can restore the last confirmed one if startup fails.</desc>
+  <defs>
+    <style>
+      text { font-family: 'Liberation Sans', Arial, sans-serif; font-weight: bold; fill: #f4f9ff }
+      .heading { font-size: 27px; letter-spacing: 2px; fill: #bdd0e0; text-anchor: middle }
+      .name { font-size: 37px }
+      .body { font-size: 29px; font-weight: normal; fill: #d5e3f0 }
+      .link { font-size: 26px; text-anchor: middle }
+      .mint { fill: #67eed2 }
+      .amber { fill: #ffc082 }
+      .line { fill: none; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round }
+    </style>
+    <linearGradient id="back" x2="0" y2="1">
+      <stop stop-color="#112234"/><stop offset="1" stop-color="#0c1826"/>
+    </linearGradient>
+    <linearGradient id="metal" x2="1" y2="0.8">
+      <stop stop-color="#e5f1fc"/><stop offset="0.5" stop-color="#a5bfd4"/><stop offset="1" stop-color="#d0e0ee"/>
+    </linearGradient>
+    <g id="wifi" class="line">
+      <path d="M-32 -9 Q0 -38 32 -9 M-21 3 Q0 -16 21 3 M-10 15 Q0 6 10 15"/>
+      <circle cy="26" r="4.5" stroke="none" style="fill:currentColor"/>
+    </g>
+    <g id="pads" fill="#101c29" stroke="#e6c182" stroke-width="5">
+      <circle r="6"/><circle cy="24" r="6"/><circle cy="48" r="6"/>
+      <circle cy="72" r="6"/><circle cy="96" r="6"/><circle cy="120" r="6"/><circle cy="144" r="6"/>
+    </g>
+  </defs>
+  <rect width="1640" height="760" rx="30" fill="url(#back)"/>
+  <use href="#wifi" transform="translate(83 68)" color="#67eed2" stroke="#67eed2"/>
+  <text x="143" y="88" font-size="55">Daisy Wireless Loader</text>
+  <text x="1592" y="83" text-anchor="end" font-size="34">TONE3000 DIY pedal<tspan class="mint"> / Wi-Fi mod</tspan></text>
+  <path d="M48 126H1592" stroke="#354b60" stroke-width="2"/>
+  <g class="heading">
+    <text x="254" y="179">ON YOUR COMPUTER</text>
+    <text x="820" y="179">XIAO ESP32-S3</text>
+    <text x="1371" y="179">DAISY SEED3</text>
+  </g>
+
+  <!-- Preset bank via the local Companion -->
+  <g stroke="#31766f" stroke-width="2.5" fill="#143335">
+    <rect x="48" y="209" width="412" height="235" rx="24"/>
+    <rect x="1150" y="209" width="442" height="235" rx="24"/>
+  </g>
+  <g class="line" stroke="#67eed2">
+    <path d="M84 275v8m12 -21v34m12 -48v62m12 -43v24m12 -34v44m12 -27v10"/>
+    <path d="M486 327h181l-16 -15m16 15-16 15 M966 327h158l-16 -15m16 15-16 15"/>
+  </g>
+  <text x="167" y="292" class="name mint">NAM captures</text>
+  <text x="80" y="355" class="body">Send a preset bank from</text>
+  <text x="80" y="394" class="body">the modified Companion.</text>
+  <g class="link">
+    <text x="577" y="301" class="mint">Home Wi-Fi</text>
+    <text x="1045" y="301" class="mint">UART</text>
+  </g>
+  <text x="1182" y="264" font-size="36">Modified TONE3000</text>
+  <text x="1182" y="305" font-size="36">firmware</text>
+  <text x="1182" y="362" class="body">Loads the new presets</text>
+  <text x="1182" y="401" font-size="30" class="mint">without rebooting.</text>
+
+  <!-- Application binary via the XIAO upload page -->
+  <g stroke="#936446" stroke-width="2.5" fill="#352c2c">
+    <rect x="48" y="475" width="412" height="235" rx="24"/>
+    <rect x="1150" y="475" width="442" height="235" rx="24"/>
+  </g>
+  <g class="line" stroke="#ffc082">
+    <path d="M86 555v15h55v-15 M113.5 552v-38l-15 15m15 -15 15 15"/>
+    <path d="M486 593h181l-16 -15m16 15-16 15 M966 593h158l-16 -15m16 15-16 15"/>
+  </g>
+  <text x="167" y="558" class="name amber">Firmware</text>
+  <text x="80" y="621" class="body">Upload a compatible .bin</text>
+  <text x="80" y="660" class="body">in your browser.</text>
+  <g class="link">
+    <text x="577" y="534" class="amber">Daisy-Updater</text>
+    <text x="577" y="567" class="amber">Wi-Fi</text>
+    <text x="1045" y="567" class="amber">UART</text>
+    <text x="1045" y="643" class="amber">Reset + install</text>
+    <text x="1045" y="675" class="amber">request</text>
+  </g>
+  <text x="1182" y="550" class="name">Daisy installer</text>
+  <text x="1182" y="606" class="body">Restarts with the new app.</text>
+  <text x="1182" y="658" font-size="29" class="amber">Rolls back if startup fails.</text>
+
+  <!-- One shared bridge for both transfers -->
+  <rect x="700" y="209" width="240" height="501" rx="24" fill="#1b3148" stroke="#496987" stroke-width="2.5"/>
+  <g text-anchor="middle">
+    <text x="820" y="276" font-size="34">Wi-Fi bridge</text>
+    <text x="820" y="630" class="body">Inside the</text>
+    <text x="820" y="666" class="body">9 V pedal</text>
+  </g>
+  <g transform="translate(820 446)">
+    <rect x="-98" y="-103" width="196" height="220" rx="19" fill="#0a141f" stroke="#66859c" stroke-width="3"/>
+    <use href="#pads" x="-83" y="-64"/><use href="#pads" x="83" y="-64"/>
+    <rect x="-39" y="-119" width="78" height="64" rx="6" fill="url(#metal)"/>
+    <rect x="-31" y="-112" width="62" height="12" rx="6" fill="#33495d"/>
+    <g fill="#a1b6ca" stroke="#425461" stroke-width="5">
+      <circle cx="-58" cy="-80" r="9"/><circle cx="58" cy="-80" r="9"/>
+    </g>
+    <rect x="-65" y="-43" width="130" height="120" rx="8" fill="url(#metal)"/>
+    <use href="#wifi" transform="translate(0 14) scale(1.23)" color="#20394f" stroke="#20394f"/>
+    <circle cx="-53" cy="96" r="11" fill="#101c29" stroke="#e6c182" stroke-width="6"/>
+    <path d="M-27 96H58" stroke="#425461" stroke-width="16"/>
+    <path d="M-24 96H58" stroke="#d2e1ed" stroke-width="10" stroke-dasharray="3 5"/>
+  </g>
+</svg>
